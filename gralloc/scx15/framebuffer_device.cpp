@@ -23,6 +23,16 @@
 #include <sys/ioctl.h>
 #include <linux/fb.h>
 
+/*
+ * Spreadtrum BSP extension: apply the mode without a screen update.  The
+ * j13g 3.18 kernel exports it (fbdev: add SPRD FB_ACTIVATE_NODISP); keep
+ * building against kernel headers that lack it.  Value from the SPRD 3.10
+ * uapi <linux/fb.h>.
+ */
+#ifndef FB_ACTIVATE_NODISP
+#define FB_ACTIVATE_NODISP 4
+#endif
+
 #include <cutils/log.h>
 #include <cutils/atomic.h>
 #include <cutils/properties.h>
