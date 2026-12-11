@@ -24,6 +24,10 @@
 #include <sys/mman.h>
 #include <linux/fb.h>
 
+#ifndef FB_ACTIVATE_NODISP
+#define FB_ACTIVATE_NODISP 4
+#endif
+
 #include <cutils/log.h>
 #include <cutils/atomic.h>
 #include <cutils/properties.h>
