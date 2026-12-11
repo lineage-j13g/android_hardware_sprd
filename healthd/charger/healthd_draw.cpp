@@ -15,6 +15,12 @@
  */
 
 #include <android-base/stringprintf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+
+#include <android-base/file.h>
+#include <android-base/unique_fd.h>
 #include <batteryservice/BatteryService.h>
 #include <cutils/klog.h>
 
@@ -26,7 +32,11 @@
 HealthdDraw::HealthdDraw(animation* anim)
   : kSplitScreen(HEALTHD_DRAW_SPLIT_SCREEN),
     kSplitOffset(HEALTHD_DRAW_SPLIT_OFFSET) {
-  gr_init();
+  if (gr_init() < 0) {
+    LOGE("Could not initialize the charger display\n");
+    return;
+  }
+  display_ready_ = true;
   gr_font_size(gr_sys_font(), &char_width_, &char_height_);
 
   screen_width_ = gr_fb_width() / (kSplitScreen ? 2 : 1);
@@ -58,7 +68,17 @@ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unkn
   gr_flip();
 }
 
-void HealthdDraw::blank_screen(bool blank) { gr_fb_blank(blank); }
+void HealthdDraw::blank_screen(bool blank) {
+#ifdef SPRD_CHARGER_BACKLIGHT_POWER
+  // FB_BLANK_POWERDOWN and FB_BLANK_UNBLANK. Preserve the panel brightness.
+  android::base::unique_fd fd(open(SPRD_CHARGER_BACKLIGHT_POWER, O_WRONLY | O_CLOEXEC));
+  if (fd >= 0 && android::base::WriteStringToFd(blank ? "4" : "0", fd)) {
+    return;
+  }
+  LOGE("Could not set charger backlight power: %s\n", strerror(errno));
+#endif
+  gr_fb_blank(blank);
+}
 
 void HealthdDraw::clear_screen(void) {
   gr_color(0, 0, 0, 255);

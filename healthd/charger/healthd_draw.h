@@ -30,6 +30,8 @@ class HealthdDraw {
   HealthdDraw(animation* anim);
   virtual ~HealthdDraw();
 
+  bool display_ready() const { return display_ready_; }
+
   // Redraws screen.
   void redraw_screen(const animation* batt_anim, GRSurface* surf_unknown);
 
@@ -57,6 +59,8 @@ class HealthdDraw {
   virtual void draw_percent(const animation* anim);
   // Draws charger->surf_unknown or basic text.
   virtual void draw_unknown(GRSurface* surf_unknown);
+
+  bool display_ready_ = false;
 
   // Pixel sizes of characters for default font.
   int char_width_;

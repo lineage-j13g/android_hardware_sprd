@@ -286,6 +286,12 @@ static void update_screen_state(charger* charger, int64_t now) {
         }
 
         healthd_draw.reset(new HealthdDraw(batt_anim));
+        if (!healthd_draw->display_ready()) {
+            healthd_draw.reset();
+            reset_animation(batt_anim);
+            charger->next_screen_transition = -1;
+            return;
+        }
 
 #ifndef CHARGER_DISABLE_INIT_BLANK
         healthd_draw->blank_screen(true);
@@ -428,7 +434,7 @@ static void process_key(charger* charger, int code, int64_t now) {
                     LOGW("[%" PRId64 "] booting from charger mode\n", now);
                     property_set("sys.boot_from_charger_mode", "1");
                 } else {
-                    if (charger->batt_anim->cur_level >= charger->boot_min_cap) {
+                    if (batt_prop && batt_prop->batteryLevel >= charger->boot_min_cap) {
                         LOGW("[%" PRId64 "] rebooting\n", now);
                         reboot(RB_AUTOBOOT);
                     } else {

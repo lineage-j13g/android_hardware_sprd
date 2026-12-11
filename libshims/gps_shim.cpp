@@ -15,33 +15,77 @@
  */
 
 #include <stdlib.h>
-#include <malloc.h>
+
+#include <binder/IServiceManager.h>
 #include <openssl/base.h>
+#include <sensor/Sensor.h>
+#include <sensor/SensorManager.h>
+#include <utils/Mutex.h>
 
-extern "C" int _ZN7android13SensorManager5sLockE;
-extern "C" int _ZN7android9SingletonINS_13SensorManagerEE5sLockE = _ZN7android13SensorManager5sLockE;
+using android::Sensor;
+using android::SensorEventQueue;
+using android::SensorManager;
+using android::sp;
+using android::String16;
 
-extern "C" int _ZN7android13SensorManager17sPackageInstancesE;
-extern "C" int _ZN7android9SingletonINS_13SensorManagerEE9sInstanceE = _ZN7android13SensorManager17sPackageInstancesE;
+// The KitKat blob instantiates its own Singleton<SensorManager> and allocates
+// the old SensorManager size. Keep that object as a token and use the Pie
+// SensorManager instance for every method imported by gpsd.
+android::Mutex legacy_sensor_lock
+        asm("_ZN7android9SingletonINS_13SensorManagerEE5sLockE");
+SensorManager *legacy_sensor_instance
+        asm("_ZN7android9SingletonINS_13SensorManagerEE9sInstanceE") = nullptr;
 
-extern "C" int _ZN7android13SensorManagerD1Ev();
-extern "C" int _ZN7android13SensorManagerC1Ev() {
-    return _ZN7android13SensorManagerD1Ev();
+static SensorManager *get_sensor_manager()
+{
+    // gpsd can start before system_server publishes SensorService.
+    if (!android::defaultServiceManager()->checkService(String16("sensorservice")))
+        return nullptr;
+    return &SensorManager::getInstanceForPackage(String16());
 }
 
-extern "C" int _ZN7android13SensorManager16createEventQueueENS_7String8Ei();
-extern "C" int _ZN7android13SensorManager16createEventQueueEv() {
-    return _ZN7android13SensorManager16createEventQueueENS_7String8Ei();
+extern "C" SensorManager *legacy_sensor_constructor(SensorManager *)
+        asm("_ZN7android13SensorManagerC1Ev");
+SensorManager *legacy_sensor_constructor(SensorManager *instance)
+{
+    return instance;
 }
 
-extern "C" int _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE();
-extern "C" int _ZNK7android13SensorManager13getSensorListEPPKPKNS_6SensorE() {
-    return _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE();
+extern "C" ssize_t legacy_sensor_list(const SensorManager *, const Sensor *const **)
+        asm("_ZNK7android13SensorManager13getSensorListEPPKPKNS_6SensorE");
+ssize_t legacy_sensor_list(const SensorManager *, const Sensor *const **list)
+{
+    SensorManager *manager = get_sensor_manager();
+    if (manager)
+        return manager->getSensorList(list);
+
+    *list = nullptr;
+    return 0;
 }
 
-extern "C" int _ZN7android13SensorManager17assertStateLockedEv();
-extern "C" int _ZNK7android13SensorManager17assertStateLockedEv() {
-    return _ZN7android13SensorManager17assertStateLockedEv();
+extern "C" const Sensor *legacy_default_sensor(SensorManager *, int)
+        asm("_ZN7android13SensorManager16getDefaultSensorEi");
+const Sensor *legacy_default_sensor(SensorManager *instance, int type)
+{
+    const Sensor *const *list = nullptr;
+    const ssize_t count = legacy_sensor_list(instance, &list);
+    // Keep the KitKat selection rule of returning the first matching sensor.
+    for (ssize_t i = 0; i < count; ++i) {
+        if (list[i]->getType() == type)
+            return list[i];
+    }
+    return nullptr;
+}
+
+sp<SensorEventQueue> legacy_sensor_queue(SensorManager *)
+        asm("_ZN7android13SensorManager16createEventQueueEv");
+sp<SensorEventQueue> legacy_sensor_queue(SensorManager *)
+{
+    SensorManager *manager = get_sensor_manager();
+    if (manager)
+        return manager->createEventQueue();
+
+    return nullptr;
 }
 
 extern "C" void *CRYPTO_malloc(int num, const char *file, int line);

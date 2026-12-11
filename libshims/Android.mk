@@ -34,7 +34,7 @@ include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 LOCAL_SRC_FILES := gps_shim.cpp
-LOCAL_SHARED_LIBRARIES := libbinder libgui libssl libsensor
+LOCAL_SHARED_LIBRARIES := libbinder libsensor libssl libutils
 LOCAL_MODULE := libgps_shim
 LOCAL_PROPRIETARY_MODULE := true
 LOCAL_MODULE_TAGS := optional
