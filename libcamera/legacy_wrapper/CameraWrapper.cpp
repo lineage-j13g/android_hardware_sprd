@@ -15,10 +15,17 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#ifdef SPRD_CAMERA_TORCH_PATH
+#include <mutex>
+#include <string>
+#endif
 
 #include <hardware/camera.h>
 #include <hardware/hardware.h>
@@ -27,6 +34,95 @@
 
 static pthread_mutex_t gVendorModuleLock = PTHREAD_MUTEX_INITIALIZER;
 static camera_module_t *gVendorModule = NULL;
+
+#ifdef SPRD_CAMERA_TORCH_PATH
+// On j13g the rear camera is ID 0, and the front has no flash.
+static constexpr char kTorchCameraId[] = "0";
+static std::mutex gTorchLock;
+static const camera_module_callbacks_t *gModuleCallbacks = nullptr;
+static unsigned int gOpenCameras = 0;
+static bool gTorchOn = false;
+
+static int write_torch(bool enabled)
+{
+    int fd = TEMP_FAILURE_RETRY(open(SPRD_CAMERA_TORCH_PATH, O_WRONLY | O_CLOEXEC));
+    if (fd < 0) {
+        ALOGE("Cannot open rear torch: %s", strerror(errno));
+        return -ENODEV;
+    }
+
+    ssize_t written = TEMP_FAILURE_RETRY(write(fd, enabled ? "1" : "0", 1));
+    int error = errno;
+    close(fd);
+    if (written != 1) {
+        ALOGE("Cannot set rear torch: %s", written < 0 ? strerror(error) : "short write");
+        return -ENODEV;
+    }
+    gTorchOn = enabled;
+    return 0;
+}
+
+// Call with gTorchLock held to keep notifications in the same order as writes.
+static void report_torch_status(int status)
+{
+    if (gModuleCallbacks && gModuleCallbacks->torch_mode_status_change)
+        gModuleCallbacks->torch_mode_status_change(gModuleCallbacks, kTorchCameraId, status);
+}
+
+static int camera_module_init()
+{
+    // A previous camera provider may have died while the LED was on.
+    // The camera is still usable if the torch node is unavailable.
+    write_torch(false);
+    return 0;
+}
+
+static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks)
+{
+    std::lock_guard<std::mutex> lock(gTorchLock);
+    gModuleCallbacks = callbacks;
+    return 0;
+}
+
+static int camera_set_torch_mode(const char *id, bool enabled)
+{
+    if (!id)
+        return -EINVAL;
+    if (strcmp(id, kTorchCameraId) != 0)
+        return strcmp(id, "1") == 0 ? -ENOSYS : -EINVAL;
+
+    std::lock_guard<std::mutex> lock(gTorchLock);
+    if (gOpenCameras != 0)
+        return -EBUSY;
+
+    int ret = write_torch(enabled);
+    if (ret == 0) {
+        report_torch_status(enabled ? TORCH_MODE_STATUS_AVAILABLE_ON
+                                    : TORCH_MODE_STATUS_AVAILABLE_OFF);
+    }
+    return ret;
+}
+
+static int reserve_camera()
+{
+    std::lock_guard<std::mutex> lock(gTorchLock);
+    if (gTorchOn) {
+        int ret = write_torch(false);
+        if (ret != 0)
+            return ret;
+    }
+    if (gOpenCameras++ == 0)
+        report_torch_status(TORCH_MODE_STATUS_NOT_AVAILABLE);
+    return 0;
+}
+
+static void release_camera()
+{
+    std::lock_guard<std::mutex> lock(gTorchLock);
+    if (--gOpenCameras == 0)
+        report_torch_status(TORCH_MODE_STATUS_AVAILABLE_OFF);
+}
+#endif
 
 #define SPRD_MAX_MEMORY_BRIDGES 64
 
@@ -809,12 +905,45 @@ static char *camera_get_parameters(camera_device_t *device)
 
     if (w->vendor->ops->get_parameters == NULL)
         return NULL;
-    return w->vendor->ops->get_parameters(w->vendor);
+    char *parameters = w->vendor->ops->get_parameters(w->vendor);
+#ifdef SPRD_CAMERA_TORCH_PATH
+    if (!parameters)
+        return nullptr;
+
+    // CameraProviderManager detects a HAL1 flash unit from the advertised
+    // modes, even when the module exposes a dedicated set_torch_mode API.
+    std::string result(parameters);
+    if (w->vendor->ops->put_parameters)
+        w->vendor->ops->put_parameters(w->vendor, parameters);
+    else
+        free(parameters);
+
+    if (w->id == 0) {
+        static constexpr char kFlashModes[] = "flash-mode-values=";
+        const size_t key = result.find(kFlashModes);
+        if (key == std::string::npos) {
+            if (!result.empty() && result.back() != ';')
+                result += ';';
+            result += "flash-mode-values=off,torch";
+        } else {
+            const size_t delimiter = result.find(';', key);
+            const size_t end = delimiter == std::string::npos ? result.size() : delimiter;
+            if (result.find("torch", key + sizeof(kFlashModes) - 1) >= end)
+                result.insert(end, ",torch");
+        }
+    }
+    return strdup(result.c_str());
+#else
+    return parameters;
+#endif
 }
 
 static void camera_put_parameters(
         camera_device_t *device, char *params)
 {
+#ifdef SPRD_CAMERA_TORCH_PATH
+    free(params);
+#else
     if (!valid_device(device, __func__))
         return;
 
@@ -822,6 +951,7 @@ static void camera_put_parameters(
 
     if (w->vendor->ops->put_parameters != NULL)
         w->vendor->ops->put_parameters(w->vendor, params);
+#endif
 }
 
 static int camera_send_command(
@@ -907,6 +1037,8 @@ static int camera_device_close(hw_device_t *device)
 
     wrapper_camera_device_t *w =
             reinterpret_cast<wrapper_camera_device_t *>(device);
+    if (wrapper_is_closed(w))
+        return -EINVAL;
 
     int ret = 0;
 
@@ -924,6 +1056,10 @@ static int camera_device_close(hw_device_t *device)
 
     __atomic_store_n(&w->closed, 1, __ATOMIC_RELEASE);
     clear_active_callback_context(w);
+
+#ifdef SPRD_CAMERA_TORCH_PATH
+    release_camera();
+#endif
 
     if (ret != 0)
         ALOGE("camera id=%d close failed: %d", w->id, ret);
@@ -953,6 +1089,12 @@ static int camera_device_open(
         return -ENOSYS;
     }
 
+#ifdef SPRD_CAMERA_TORCH_PATH
+    ret = reserve_camera();
+    if (ret != 0)
+        return ret;
+#endif
+
     hw_device_t *vendor_hw_device = NULL;
 
     ret = gVendorModule->common.methods->open(
@@ -961,6 +1103,9 @@ static int camera_device_open(
     if (ret != 0 || vendor_hw_device == NULL) {
         ALOGE("stock open('%s') failed ret=%d device=%p",
               name, ret, vendor_hw_device);
+#ifdef SPRD_CAMERA_TORCH_PATH
+        release_camera();
+#endif
         return ret != 0 ? ret : -ENODEV;
     }
 
@@ -971,6 +1116,9 @@ static int camera_device_open(
         ALOGE("stock open('%s') returned device without ops", name);
         if (vendor_hw_device->close != NULL)
             vendor_hw_device->close(vendor_hw_device);
+#ifdef SPRD_CAMERA_TORCH_PATH
+        release_camera();
+#endif
         return -ENODEV;
     }
 
@@ -981,6 +1129,9 @@ static int camera_device_open(
     if (w == NULL) {
         if (vendor_hw_device->close != NULL)
             vendor_hw_device->close(vendor_hw_device);
+#ifdef SPRD_CAMERA_TORCH_PATH
+        release_camera();
+#endif
         return -ENOMEM;
     }
 
@@ -1038,6 +1189,15 @@ static int camera_get_camera_info(int camera_id, camera_info *info)
     if (ret != 0)
         ALOGE("get_camera_info id=%d ret=%d", camera_id, ret);
 
+#ifdef SPRD_CAMERA_TORCH_PATH
+    // The upgraded module still wraps a HAL1 camera device.
+    info->device_version = CAMERA_DEVICE_API_VERSION_1_0;
+    info->static_camera_characteristics = nullptr;
+    info->resource_cost = 100;
+    info->conflicting_devices = nullptr;
+    info->conflicting_devices_length = 0;
+#endif
+
     return ret;
 }
 
@@ -1048,7 +1208,11 @@ static hw_module_methods_t gCameraModuleMethods = {
 extern "C" camera_module_t HAL_MODULE_INFO_SYM = {
     .common = {
         .tag = HARDWARE_MODULE_TAG,
+#ifdef SPRD_CAMERA_TORCH_PATH
+        .module_api_version = CAMERA_MODULE_API_VERSION_2_4,
+#else
         .module_api_version = CAMERA_MODULE_API_VERSION_1_0,
+#endif
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = CAMERA_HARDWARE_MODULE_ID,
         .name = "Legacy Spreadtrum Camera HAL1 Wrapper",
@@ -1059,4 +1223,9 @@ extern "C" camera_module_t HAL_MODULE_INFO_SYM = {
     },
     .get_number_of_cameras = camera_get_number_of_cameras,
     .get_camera_info = camera_get_camera_info,
+#ifdef SPRD_CAMERA_TORCH_PATH
+    .set_callbacks = camera_set_module_callbacks,
+    .set_torch_mode = camera_set_torch_mode,
+    .init = camera_module_init,
+#endif
 };
