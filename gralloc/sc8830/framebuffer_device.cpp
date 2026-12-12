@@ -291,8 +291,11 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
 
 	if (hnd->flags & private_handle_t::PRIV_FLAGS_FRAMEBUFFER)
 	{
-		m->base.lock(&m->base, buffer, private_module_t::PRIV_USAGE_LOCKED_FOR_POST,
-		             0, 0, m->info.xres, m->info.yres, NULL);
+		const int lockStatus = m->base.lock(&m->base, buffer,
+			private_module_t::PRIV_USAGE_LOCKED_FOR_POST,
+			0, 0, m->info.xres, m->info.yres, NULL);
+		if (lockStatus < 0)
+			return lockStatus;
 
 		/*
 		 * Imported HIDL framebuffer handles are mapped at an arbitrary
@@ -374,12 +377,13 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
 		}
 
 #else
-		/*Standard Android way*/
-		if (ioctl(m->framebuffer->fd, FBIOPUT_VSCREENINFO, &m->info) == -1)
+		/* A frame still needs to be scanned out when its offset is unchanged. */
+		if (ioctl(m->framebuffer->fd, FBIOPAN_DISPLAY, &m->info) == -1)
 		{
-			AERR("FBIOPUT_VSCREENINFO failed for fd: %d", m->framebuffer->fd);
+			const int error = errno;
+			AERR("FBIOPAN_DISPLAY failed: %s", strerror(error));
 			m->base.unlock(&m->base, buffer);
-			return -errno;
+			return -error;
 		}
 #endif
 
@@ -390,11 +394,18 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
 		void *fb_vaddr;
 		void *buffer_vaddr;
 
-		m->base.lock(&m->base, m->framebuffer, GRALLOC_USAGE_SW_WRITE_RARELY,
-		             0, 0, m->info.xres, m->info.yres, &fb_vaddr);
+		int lockStatus = m->base.lock(&m->base, m->framebuffer,
+			GRALLOC_USAGE_SW_WRITE_RARELY,
+			0, 0, m->info.xres, m->info.yres, &fb_vaddr);
+		if (lockStatus < 0)
+			return lockStatus;
 
-		m->base.lock(&m->base, buffer, GRALLOC_USAGE_SW_READ_RARELY,
-		             0, 0, m->info.xres, m->info.yres, &buffer_vaddr);
+		lockStatus = m->base.lock(&m->base, buffer, GRALLOC_USAGE_SW_READ_RARELY,
+			0, 0, m->info.xres, m->info.yres, &buffer_vaddr);
+		if (lockStatus < 0) {
+			m->base.unlock(&m->base, m->framebuffer);
+			return lockStatus;
+		}
 
 
 		const size_t copySize =
@@ -411,11 +422,14 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
 		m->info.activate = FB_ACTIVATE_VBL;
 		m->info.reserved[3] = 0;
 
-		ioctl(m->framebuffer->fd, FBIOPAN_DISPLAY, &m->info);
-
+		const int ret = ioctl(m->framebuffer->fd, FBIOPAN_DISPLAY, &m->info);
+		const int error = ret < 0 ? errno : 0;
 
 		m->base.unlock(&m->base, buffer);
 		m->base.unlock(&m->base, m->framebuffer);
+		if (error)
+			AERR("FBIOPAN_DISPLAY failed: %s", strerror(error));
+		return -error;
 	}
 
 	return 0;

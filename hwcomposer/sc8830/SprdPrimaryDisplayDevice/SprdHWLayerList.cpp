@@ -91,7 +91,11 @@ void SprdHWLayerList:: HWCLayerPreCheck()
 {
     char value[PROPERTY_VALUE_MAX];
 
+#ifdef SPRD_FORCE_CLIENT_COMPOSITION
+    property_get("debug.hwc.disable", value, "1");
+#else
     property_get("debug.hwc.disable", value, "0");
+#endif
 
     if (atoi(value) == 1)
     {
@@ -125,12 +129,13 @@ int SprdHWLayerList:: updateGeometry(hwc_display_contents_1_t *list, int acceler
     mYUVLayerCount = 0;
     mOSDLayerCount = 0;
     mVideoLayerCount = 0;
+    mFBTargetLayer = NULL;
     mRGBLayerFullScreenFlag = false;
     mSkipLayerFlag = false;
     mAcceleratorMode = ACCELERATOR_NON;
     mAcceleratorMode |= accelerator;
 
-    if (list == NULL)
+    if (list == NULL || list->numHwLayers == 0)
     {
         ALOGE("updateGeometry input parameter list is NULL");
         return -1;
@@ -166,12 +171,6 @@ int SprdHWLayerList:: updateGeometry(hwc_display_contents_1_t *list, int acceler
     }
 
     HWCLayerPreCheck();
-
-    if (mDisableHWCFlag)
-    {
-        ALOGI_IF(mDebugFlag, "HWComposer is disabled now ...");
-        return 0;
-    }
 
     mLayerCount = list->numHwLayers;
 
@@ -211,17 +210,22 @@ int SprdHWLayerList:: updateGeometry(hwc_display_contents_1_t *list, int acceler
 
         mLayerList[i].setAndroidLayer(layer);
 
+        if (layer->compositionType == HWC_FRAMEBUFFER_TARGET)
+        {
+            mFBTargetLayer = layer;
+            continue;
+        }
+
+        if (mDisableHWCFlag)
+        {
+            layer->compositionType = HWC_FRAMEBUFFER;
+            continue;
+        }
+
         if (!IsHWCLayer(layer))
         {
             ALOGI_IF(mDebugFlag, "NOT HWC layer");
             mSkipLayerFlag = true;
-            continue;
-        }
-
-        if (layer->compositionType == HWC_FRAMEBUFFER_TARGET)
-        {
-            ALOGI_IF(mDebugFlag, "HWC_FRAMEBUFFER_TARGET layer, ignore it");
-            mFBTargetLayer = layer;
             continue;
         }
 

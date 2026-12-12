@@ -217,7 +217,7 @@ int SprdHWComposer:: commitDisplays(size_t numDisplays, hwc_display_contents_1_t
         switch(i)
         {
             case DISPLAY_PRIMARY:
-                mPrimaryDisplay->commit(display);
+                ret = mPrimaryDisplay->commit(display);
                 break;
             case DISPLAY_EXTERNAL:
                 mExternalDisplay->commit(display);

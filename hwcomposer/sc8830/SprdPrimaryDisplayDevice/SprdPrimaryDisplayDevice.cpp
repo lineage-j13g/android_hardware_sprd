@@ -573,7 +573,7 @@ int SprdPrimaryDisplayDevice:: prepare(hwc_display_contents_1_t *list, unsigned 
 int SprdPrimaryDisplayDevice:: commit(hwc_display_contents_1_t* list)
 {
     HWC_TRACE_CALL;
-    int ret = -1;
+    int ret = 0;
     bool DisplayFBTarget = false;
     bool DisplayPrimaryPlane = false;
     bool DisplayOverlayPlane = false;
@@ -684,7 +684,7 @@ int SprdPrimaryDisplayDevice:: commit(hwc_display_contents_1_t* list)
             privateH->flags &= ~(private_handle_t::PRIV_FLAGS_SPRD_DITHER);
         }
 #endif
-        mFBInfo->fbDev->post(mFBInfo->fbDev, privateH);
+        ret = mFBInfo->fbDev->post(mFBInfo->fbDev, privateH);
 
         goto displayDone;
     }
@@ -873,7 +873,7 @@ displayDone:
 
     closeAcquireFDs(list);
 
-    return 0;
+    return ret;
 }
 
 void SprdPrimaryDisplayDevice:: setVsyncEventProcs(const hwc_procs_t *procs)
