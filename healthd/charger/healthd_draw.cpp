@@ -15,8 +15,13 @@
  */
 
 #include <android-base/stringprintf.h>
+#include <android-base/file.h>
+#include <android-base/unique_fd.h>
 #include <batteryservice/BatteryService.h>
 #include <cutils/klog.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
 
 #include "healthd_draw.h"
 
@@ -26,7 +31,11 @@
 HealthdDraw::HealthdDraw(animation* anim)
   : kSplitScreen(HEALTHD_DRAW_SPLIT_SCREEN),
     kSplitOffset(HEALTHD_DRAW_SPLIT_OFFSET) {
-  gr_init();
+  if (gr_init() < 0) {
+    LOGE("Could not initialize the charger display\n");
+    return;
+  }
+  display_ready_ = true;
   gr_font_size(gr_sys_font(), &char_width_, &char_height_);
 
   screen_width_ = gr_fb_width() / (kSplitScreen ? 2 : 1);
@@ -60,6 +69,13 @@ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unkn
 
 void HealthdDraw::blank_screen(bool blank) {
   gr_fb_blank(blank);
+#ifdef SPRD_CHARGER_BACKLIGHT_POWER
+  android::base::unique_fd fd(open(SPRD_CHARGER_BACKLIGHT_POWER, O_WRONLY | O_CLOEXEC));
+  if (fd >= 0 && android::base::WriteStringToFd(blank ? "4" : "0", fd)) {
+    return;
+  }
+  LOGE("Could not set charger backlight power: %s\n", strerror(errno));
+#endif
   const char* val = blank ? "0\n" : "120\n";
   const char* paths[] = {
     "/sys/class/backlight/panel/brightness",
