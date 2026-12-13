@@ -27,8 +27,10 @@ endif
 
 LOCAL_MODULE:= libsecril-client
 
-LOCAL_C_INCLUDES += $(LOCAL_PATH)/include
-LOCAL_EXPORT_C_INCLUDE_DIRS := $(LOCAL_PATH)
+# The SPRD/Samsung telephony/ril.h must win over hardware/ril/include,
+# which Soong still puts on the global include path.
+LOCAL_C_INCLUDES += $(LOCAL_PATH)/../include
+LOCAL_EXPORT_C_INCLUDE_DIRS := $(LOCAL_PATH) $(LOCAL_PATH)/../include
 
 LOCAL_PROPRIETARY_MODULE := true
 

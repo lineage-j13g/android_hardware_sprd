@@ -14,6 +14,9 @@ LOCAL_SHARED_LIBRARIES := \
 
 LOCAL_CFLAGS := -Wall -Werror
 
+# SPRD/Samsung telephony/ril.h (libril also exports it).
+LOCAL_C_INCLUDES += $(LOCAL_PATH)/../include
+
 ifeq ($(SOC_SCX30G_V2),true)
 LOCAL_CFLAGS += -DSCX30G_V2
 endif
