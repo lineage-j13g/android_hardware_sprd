@@ -17,6 +17,11 @@
 
 LOCAL_PATH := $(call my-dir)
 
-ifeq ($(BOARD_PROVIDES_LIBRIL),true)
+ifeq ($(TARGET_DEVICE),gtelwifi)
+# The audio HAL links to these clients even on the Wi-Fi-only product.
+SPRD_RIL_PATH := $(LOCAL_PATH)
+include $(SPRD_RIL_PATH)/libatchannel/Android.mk
+include $(SPRD_RIL_PATH)/libsecril-client/Android.mk
+else ifeq ($(BOARD_PROVIDES_LIBRIL),true)
 include $(call all-makefiles-under,$(LOCAL_PATH))
 endif

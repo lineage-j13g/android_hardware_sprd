@@ -495,9 +495,7 @@ MemoryHeapIon::MemoryHeapIon(const char* device, size_t size,
     if (fd >= 0) {
             const size_t pagesize = getpagesize();
             size = ((size + pagesize-1) & ~(pagesize-1));
-            if (mapIonFd(fd, size, memory_types, flags) == NO_ERROR) {
-                MemoryHeapBase::setDevice(device);
-            }
+            mapIonFd(fd, size, memory_types, flags, device);
     }else {
         ALOGE("open ion fail");
     }
@@ -514,7 +512,8 @@ status_t MemoryHeapIon::ionInit(int ionFd, void *base, int size, int flags,
     return NO_ERROR;
 }
 
-status_t MemoryHeapIon::mapIonFd(int fd, size_t size, unsigned long memory_type, int uflags)
+status_t MemoryHeapIon::mapIonFd(int fd, size_t size, unsigned long memory_type, int uflags,
+                                 const char* device)
 {
     /* If size is 0, just fail the mmap. There is no way to get the size
      * with ion
@@ -549,38 +548,32 @@ status_t MemoryHeapIon::mapIonFd(int fd, size_t size, unsigned long memory_type,
         return -errno;
     }
 
+    fd_data.handle = data.handle;
+    if (ioctl(fd, ION_IOC_SHARE, &fd_data) < 0) {
+        const int error = errno;
+        ALOGE("%s: ION_IOC_SHARE error!", __func__);
+        handle_data.handle = data.handle;
+        ioctl(fd, ION_IOC_FREE, &handle_data);
+        close(fd);
+        return -error;
+    }
+
     if ((uflags & DONT_MAP_LOCALLY) == 0) {
-        int flags = 0;
-
-        fd_data.handle = data.handle;
-
-        if (ioctl(fd, ION_IOC_SHARE, &fd_data) < 0) {
-            ALOGE("%s: ION_IOC_SHARE error!",__func__);
-            handle_data.handle = data.handle;
-            ioctl(fd, ION_IOC_FREE, &handle_data);
-            close(fd);
-            return -errno;
-        }
-
-        base = (uint8_t*)mmap(0, size,
-                PROT_READ|PROT_WRITE, MAP_SHARED|flags, fd_data.fd, 0);
+        base = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_data.fd, 0);
         if (base == MAP_FAILED) {
-            ALOGE("mmap(fd=%d, size=%u) failed (%s)",
-                    fd, uint32_t(size), strerror(errno));
+            const int error = errno;
+            ALOGE("mmap(fd=%d, size=%zu) failed (%s)", fd, size, strerror(error));
+            close(fd_data.fd);
             handle_data.handle = data.handle;
             ioctl(fd, ION_IOC_FREE, &handle_data);
             close(fd);
-            return -errno;
+            return -error;
         }
     }
     mIonHandle = data.handle;
     mIonDeviceFd = fd;
 
-    /*
-     * Call this with NULL now and set device with set_device
-     * above for consistency sake with how MemoryHeapPmem works.
-     */
-    MemoryHeapBase::init(fd_data.fd, base, size, uflags, NULL);
+    MemoryHeapBase::init(fd_data.fd, base, size, uflags, device);
     register_legacy_ion_map(
             MemoryHeapBase::getHeapID(), MemoryHeapBase::getBase());
 

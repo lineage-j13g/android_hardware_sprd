@@ -31,8 +31,6 @@ LOCAL_CFLAGS := \
 	-DOSCL_EXPORT_REF= \
 	-DOSCL_IMPORT_REF=
 
-LOCAL_LDFLAGS += \
-	-Wl,--no-warn-shared-textrel
 
 LOCAL_SHARED_LIBRARIES := \
 	libstagefright \

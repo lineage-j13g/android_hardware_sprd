@@ -117,6 +117,8 @@ OMX_ERRORTYPE SprdOMXPlugin::makeComponentInstance(
 
         OMX_ERRORTYPE err = codec->initCheck();
         if (err != OMX_ErrorNone) {
+            codec.clear();
+            *component = NULL;
             dlclose(libHandle);
             libHandle = NULL;
 

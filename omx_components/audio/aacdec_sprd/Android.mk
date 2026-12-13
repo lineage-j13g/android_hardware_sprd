@@ -34,8 +34,6 @@ LOCAL_CFLAGS := \
 	-D_ARMNINEPLATFORM_ \
 	-DAAC_DEC_LITTLE_ENDIAN
 
-LOCAL_LDFLAGS := \
-	-Wl,--no-warn-shared-textrel
 
 LOCAL_SHARED_LIBRARIES := \
 	libstagefright \

@@ -596,7 +596,7 @@ void SPRDAVCDecoder::releaseDecoder() {
 
 OMX_ERRORTYPE SPRDAVCDecoder::internalGetParameter(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoPortFormat:
     {
         OMX_VIDEO_PARAM_PORTFORMATTYPE *formatParams =
@@ -730,7 +730,7 @@ OMX_ERRORTYPE SPRDAVCDecoder::internalGetParameter(
 
 OMX_ERRORTYPE SPRDAVCDecoder::internalSetParameter(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamStandardComponentRole:
     {
         const OMX_PARAM_COMPONENTROLETYPE *roleParams =
@@ -1034,7 +1034,7 @@ OMX_ERRORTYPE SPRDAVCDecoder::freeBuffer(
 
 OMX_ERRORTYPE SPRDAVCDecoder::getConfig(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexConfigCommonOutputCrop:
     {
         OMX_CONFIG_RECTTYPE *rectParams = (OMX_CONFIG_RECTTYPE *)params;
@@ -1064,7 +1064,7 @@ OMX_ERRORTYPE SPRDAVCDecoder::getConfig(
 
 OMX_ERRORTYPE SPRDAVCDecoder::setConfig(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexConfigThumbnailMode:
     {
         OMX_BOOL *pEnable = (OMX_BOOL *)params;

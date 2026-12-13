@@ -596,7 +596,7 @@ void SPRDMPEG4Encoder::initPorts() {
 
 OMX_ERRORTYPE SPRDMPEG4Encoder::internalGetParameter(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoErrorCorrection:
     {
         return OMX_ErrorNotImplemented;
@@ -826,7 +826,7 @@ OMX_ERRORTYPE SPRDMPEG4Encoder::internalGetParameter(
 
 OMX_ERRORTYPE SPRDMPEG4Encoder::internalSetParameter(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoErrorCorrection:
     {
         return OMX_ErrorNotImplemented;
@@ -1033,7 +1033,7 @@ OMX_ERRORTYPE SPRDMPEG4Encoder::internalSetParameter(
 
 OMX_ERRORTYPE SPRDMPEG4Encoder::setConfig(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
         case OMX_IndexConfigVideoIntraVOPRefresh:
         {
             OMX_CONFIG_INTRAREFRESHVOPTYPE *pConfigIntraRefreshVOP =

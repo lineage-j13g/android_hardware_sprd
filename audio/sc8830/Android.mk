@@ -19,6 +19,7 @@ ifeq ($(strip $(BOARD_USES_TINYALSA_AUDIO)),true)
 include $(CLEAR_VARS)
 
 LOCAL_MODULE := audio.primary.$(TARGET_BOARD_PLATFORM)
+LOCAL_ARM_MODE := arm
 
 LOCAL_MODULE_RELATIVE_PATH := hw
 
@@ -66,8 +67,8 @@ LOCAL_C_INCLUDES += \
 LOCAL_SRC_FILES := \
 	audio_hw.c \
 	DumpData/dumpdata.c \
-	record_process/aud_proc_config.c.arm \
-	record_process/aud_filter_calc.c.arm \
+	record_process/aud_proc_config.c \
+	record_process/aud_filter_calc.c \
 
 ifeq ($(AUDIO_MUX_PIPE),true)
 LOCAL_SRC_FILES += audio_mux_pcm.c

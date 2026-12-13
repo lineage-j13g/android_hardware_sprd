@@ -383,18 +383,31 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
 	}
 	else
 	{
-		void *fb_vaddr;
-		void *buffer_vaddr;
+		void *fb_vaddr = NULL;
+		void *buffer_vaddr = NULL;
+		const size_t rowBytes = m->finfo.line_length;
+		const size_t height = m->info.yres;
+		if (!m->framebuffer || !rowBytes || !height || hnd->size <= 0 ||
+		    height > static_cast<size_t>(hnd->size) / rowBytes ||
+		    height > static_cast<size_t>(m->finfo.smem_len) / rowBytes) {
+			return -EINVAL;
+		}
 
-		m->base.lock(&m->base, m->framebuffer, GRALLOC_USAGE_SW_WRITE_RARELY,
-		             0, 0, m->info.xres, m->info.yres, &fb_vaddr);
-
-		m->base.lock(&m->base, buffer, GRALLOC_USAGE_SW_READ_RARELY,
-		             0, 0, m->info.xres, m->info.yres, &buffer_vaddr);
-
-
-		const size_t copySize =
-			m->finfo.line_length * m->info.yres;
+		int err = m->base.lock(&m->base, m->framebuffer, GRALLOC_USAGE_SW_WRITE_RARELY,
+		                       0, 0, m->info.xres, height, &fb_vaddr);
+		if (err) return err;
+		if (!fb_vaddr) {
+			m->base.unlock(&m->base, m->framebuffer);
+			return -EFAULT;
+		}
+		err = m->base.lock(&m->base, buffer, GRALLOC_USAGE_SW_READ_RARELY,
+		                   0, 0, m->info.xres, height, &buffer_vaddr);
+		if (err || !buffer_vaddr) {
+			if (!err) m->base.unlock(&m->base, buffer);
+			m->base.unlock(&m->base, m->framebuffer);
+			return err ? err : -EFAULT;
+		}
+		const size_t copySize = rowBytes * height;
 
 		memcpy(fb_vaddr, buffer_vaddr, copySize);
 

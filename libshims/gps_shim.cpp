@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <malloc.h>
 #include <openssl/base.h>
+#include <sensor/SensorEventQueue.h>
+#include <sensor/SensorManager.h>
 
 extern "C" int _ZN7android13SensorManager5sLockE;
 extern "C" int _ZN7android9SingletonINS_13SensorManagerEE5sLockE = _ZN7android13SensorManager5sLockE;
@@ -29,9 +31,11 @@ extern "C" int _ZN7android13SensorManagerC1Ev() {
     return _ZN7android13SensorManagerD1Ev();
 }
 
-extern "C" int _ZN7android13SensorManager16createEventQueueENS_7String8Ei();
-extern "C" int _ZN7android13SensorManager16createEventQueueEv() {
-    return _ZN7android13SensorManager16createEventQueueENS_7String8Ei();
+android::sp<android::SensorEventQueue> legacyCreateEventQueue(android::SensorManager* manager)
+    __asm__("_ZN7android13SensorManager16createEventQueueEv");
+
+android::sp<android::SensorEventQueue> legacyCreateEventQueue(android::SensorManager* manager) {
+    return manager->createEventQueue();
 }
 
 extern "C" int _ZN7android13SensorManager13getSensorListEPPKPKNS_6SensorE();

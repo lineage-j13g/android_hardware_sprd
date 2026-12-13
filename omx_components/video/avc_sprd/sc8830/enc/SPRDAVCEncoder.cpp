@@ -1013,7 +1013,7 @@ void SPRDAVCEncoder::initPorts() {
 
 OMX_ERRORTYPE SPRDAVCEncoder::internalGetParameter(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoErrorCorrection:
     {
         return OMX_ErrorNotImplemented;
@@ -1251,7 +1251,7 @@ OMX_ERRORTYPE SPRDAVCEncoder::internalGetParameter(
 
 OMX_ERRORTYPE SPRDAVCEncoder::internalSetParameter(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoErrorCorrection:
     {
         return OMX_ErrorNotImplemented;
@@ -1439,7 +1439,7 @@ OMX_ERRORTYPE SPRDAVCEncoder::internalSetParameter(
 
 OMX_ERRORTYPE SPRDAVCEncoder::setConfig(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
         case OMX_IndexConfigVideoIntraVOPRefresh:
         {
             OMX_CONFIG_INTRAREFRESHVOPTYPE *pConfigIntraRefreshVOP =

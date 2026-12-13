@@ -26,7 +26,6 @@ LOCAL_CFLAGS += \
 	-Wno-error=unused-parameter \
 	-Wno-error=unused-but-set-variable
 
-LOCAL_LDFLAGS += -Wl,--no-warn-shared-textrel
 
 LOCAL_ARM_MODE := arm
 

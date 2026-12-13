@@ -392,7 +392,7 @@ void SPRDVPXDecoder::releaseDecoder()
 
 OMX_ERRORTYPE SPRDVPXDecoder::internalGetParameter(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoPortFormat:
     {
         OMX_VIDEO_PARAM_PORTFORMATTYPE *formatParams =
@@ -477,7 +477,7 @@ OMX_ERRORTYPE SPRDVPXDecoder::internalGetParameter(
 
 OMX_ERRORTYPE SPRDVPXDecoder::internalSetParameter(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamStandardComponentRole:
     {
         const OMX_PARAM_COMPONENTROLETYPE *roleParams =
@@ -1083,7 +1083,7 @@ void SPRDVPXDecoder::onPortEnableCompleted(OMX_U32 portIndex, bool enabled) {
 
 OMX_ERRORTYPE SPRDVPXDecoder::getConfig(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexConfigCommonOutputCrop:
     {
         OMX_CONFIG_RECTTYPE *rectParams = (OMX_CONFIG_RECTTYPE *)params;
