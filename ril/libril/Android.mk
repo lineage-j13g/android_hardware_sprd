@@ -22,12 +22,10 @@ LOCAL_SHARED_LIBRARIES := \
     librilutils \
     android.hardware.radio@1.0 \
     android.hardware.radio.deprecated@1.0 \
-    libhidlbase  \
-    libhidltransport \
-    libhwbinder
+    libhidlbase
 
 LOCAL_STATIC_LIBRARIES := \
-    libprotobuf-c-nano-enable_malloc \
+    libprotobuf-c-nano-enable_malloc-32bit \
 
 LOCAL_CFLAGS += -Wno-unused-parameter
 LOCAL_CFLAGS += -Wno-error=unused-variable -Wno-error=unused-private-field -Wno-error=unused-function -Wno-error=unused-but-set-variable

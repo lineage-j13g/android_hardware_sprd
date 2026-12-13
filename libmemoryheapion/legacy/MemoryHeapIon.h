@@ -41,7 +41,8 @@ public:
     MemoryHeapIon();
     ~MemoryHeapIon();
 
-    status_t mapIonFd(int fd, size_t size, unsigned long memory_type, int flags);
+    status_t mapIonFd(int fd, size_t size, unsigned long memory_type, int flags,
+                      const char* device);
 
     status_t ionInit(int ionFd, void *base, int size, int flags,
                                 const char* device, struct ion_handle *handle,

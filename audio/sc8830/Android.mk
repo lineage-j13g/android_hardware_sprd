@@ -19,6 +19,7 @@ ifeq ($(strip $(BOARD_USES_TINYALSA_AUDIO)),true)
 include $(CLEAR_VARS)
 
 LOCAL_MODULE := audio.primary.$(TARGET_BOARD_PLATFORM)
+LOCAL_ARM_MODE := arm
 
 LOCAL_MODULE_RELATIVE_PATH := hw
 

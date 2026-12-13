@@ -486,7 +486,7 @@ void SPRDMPEG4Decoder::releaseDecoder() {
 
 OMX_ERRORTYPE SPRDMPEG4Decoder::internalGetParameter(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamVideoPortFormat:
     {
         OMX_VIDEO_PARAM_PORTFORMATTYPE *formatParams =
@@ -583,7 +583,7 @@ OMX_ERRORTYPE SPRDMPEG4Decoder::internalGetParameter(
 
 OMX_ERRORTYPE SPRDMPEG4Decoder::internalSetParameter(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexParamStandardComponentRole:
     {
         const OMX_PARAM_COMPONENTROLETYPE *roleParams =
@@ -892,7 +892,7 @@ OMX_ERRORTYPE SPRDMPEG4Decoder::freeBuffer(
 
 OMX_ERRORTYPE SPRDMPEG4Decoder::getConfig(
     OMX_INDEXTYPE index, OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexConfigCommonOutputCrop:
     {
         OMX_CONFIG_RECTTYPE *rectParams = (OMX_CONFIG_RECTTYPE *)params;
@@ -916,7 +916,7 @@ OMX_ERRORTYPE SPRDMPEG4Decoder::getConfig(
 
 OMX_ERRORTYPE SPRDMPEG4Decoder::setConfig(
     OMX_INDEXTYPE index, const OMX_PTR params) {
-    switch (index) {
+    switch (static_cast<OMX_U32>(index)) {
     case OMX_IndexConfigThumbnailMode:
     {
         OMX_BOOL *pEnable = (OMX_BOOL *)params;

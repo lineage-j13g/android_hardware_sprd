@@ -33,6 +33,7 @@
 #include <limits.h>
 #include <math.h>
 #include <poll.h>
+#include <time.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,6 +159,19 @@ void *writerTask(void* ptr) {
                 ALOGE("ERROR: Fix %s so it does not return error from poll()", device->common.module->name);
             }
             continue;
+        }
+        // K2HH input timestamps use CLOCK_MONOTONIC, which excludes suspend.
+        // Android sensor events use CLOCK_BOOTTIME. Preserve sample spacing.
+        struct timespec mono, boot;
+        if (clock_gettime(CLOCK_MONOTONIC, &mono) == 0 &&
+            clock_gettime(CLOCK_BOOTTIME, &boot) == 0) {
+            const int64_t offset = (static_cast<int64_t>(boot.tv_sec) - mono.tv_sec)
+                    * 1000000000LL + boot.tv_nsec - mono.tv_nsec;
+            for (int i = 0; i < eventsPolled; ++i) {
+                if (buffer[i].type == SENSOR_TYPE_ACCELEROMETER) {
+                    buffer[i].timestamp += offset;
+                }
+            }
         }
         pthread_mutex_lock(&queue_mutex);
         queue->markAsWritten(eventsPolled);

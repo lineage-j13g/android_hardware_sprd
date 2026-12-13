@@ -33,6 +33,7 @@
 
 #include <hardware/hwcomposer.h>
 #include <hardware/hardware.h>
+#include <stdarg.h>
 #include <sys/ioctl.h>
 #include <video/sprd_fb.h>
 #include "SyncThread.h"
@@ -270,6 +271,16 @@ int OverlayNativeWindow::perform(ANativeWindow* window,
         case NATIVE_WINDOW_API_DISCONNECT:
             // TODO: we should implement these
             return NO_ERROR;
+
+        case NATIVE_WINDOW_SET_BUFFERS_DATASPACE: {
+            va_list args;
+            va_start(args, operation);
+            const int dataspace = va_arg(args, int);
+            va_end(args);
+
+            // This overlay uses the panel's default colorspace.
+            return dataspace == HAL_DATASPACE_UNKNOWN ? NO_ERROR : BAD_VALUE;
+        }
 
         case NATIVE_WINDOW_LOCK:
         case NATIVE_WINDOW_UNLOCK_AND_POST:

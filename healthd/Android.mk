@@ -1,3 +1,4 @@
+ifeq ($(PLATFORM_VERSION),9)
 #
 # Copyright (C) 2016 The Android Open Source Project
 # Copyright (C) 2016 The CyanogenMod Project
@@ -114,3 +115,5 @@ endif
 LOCAL_HAL_STATIC_LIBRARIES := libhealthd
 
 include $(BUILD_EXECUTABLE)
+
+endif
