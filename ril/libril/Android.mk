@@ -28,6 +28,8 @@ LOCAL_STATIC_LIBRARIES := \
     libprotobuf-c-nano-enable_malloc-32bit \
 
 LOCAL_CFLAGS += -Wno-unused-parameter
+# Must match libprotobuf-c-nano-enable_malloc-32bit (as LineageOS 19.1 libril).
+LOCAL_CFLAGS += -DPB_FIELD_32BIT
 LOCAL_CFLAGS += -Wno-error=unused-variable -Wno-error=unused-private-field -Wno-error=unused-function -Wno-error=unused-but-set-variable
 
 ifeq ($(SIM_COUNT), 2)
