@@ -495,7 +495,7 @@ void SprdSimpleOMXComponent::onSendCommand(
 
 void SprdSimpleOMXComponent::onChangeState(OMX_STATETYPE state) {
     // We shouldn't be in a state transition already.
-    // gtel3g (Android 10): the stock CHECK_EQ compared mState against
+    // gtel3g (Android 10/11): the stock CHECK_EQ compared mState against
     // mTargetState, but those are equal by construction when there is no
     // pending transition, so the guard never validated anything. What actually
     // aborted the service here was:

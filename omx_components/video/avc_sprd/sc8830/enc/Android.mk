@@ -26,6 +26,7 @@ LOCAL_CFLAGS += \
 	-Wno-error=unused-parameter \
 	-Wno-error=unused-but-set-variable
 
+
 LOCAL_ARM_MODE := arm
 
 LOCAL_SHARED_LIBRARIES := \

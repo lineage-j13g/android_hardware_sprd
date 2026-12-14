@@ -31,6 +31,8 @@ LOCAL_CFLAGS := \
 	-DOSCL_EXPORT_REF= \
 	-DOSCL_IMPORT_REF=
 
+LOCAL_LDFLAGS += \
+
 LOCAL_SHARED_LIBRARIES := \
 	libstagefright \
 	libstagefright_omx \

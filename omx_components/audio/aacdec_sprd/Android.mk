@@ -34,6 +34,8 @@ LOCAL_CFLAGS := \
 	-D_ARMNINEPLATFORM_ \
 	-DAAC_DEC_LITTLE_ENDIAN
 
+LOCAL_LDFLAGS := \
+
 LOCAL_SHARED_LIBRARIES := \
 	libstagefright \
 	libstagefright_omx \
