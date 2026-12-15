@@ -16,6 +16,9 @@
  */
 
 #include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <iostream>
 #include <sstream>
@@ -73,6 +76,73 @@ extern "C" int _ZN7android6Parcel13writeString16EPKDsj();
 extern "C" int _ZN7android6Parcel13writeString16EPKtj()
 {
     return _ZN7android6Parcel13writeString16EPKDsj();
+}
+
+/*
+ * strdup8to16() from libcutils' jstring.h, removed in Android 11 and
+ * still imported by libreference-ril_sp.so. Same contract as the old
+ * libcutils version: returns a malloc()ed UTF-16 copy of a UTF-8 string,
+ * not NUL-terminated, and stores its length in code units in *out_len.
+ * 4-byte sequences become surrogate pairs.
+ */
+static size_t utf8_to_utf16(char16_t *dst, const char *src)
+{
+    const unsigned char *p = (const unsigned char *) src;
+    size_t n = 0;
+
+    while (*p) {
+        uint32_t c = *p++;
+        int extra = 0;
+
+        if (c >= 0xf0) {
+            c &= 0x07; extra = 3;
+        } else if (c >= 0xe0) {
+            c &= 0x0f; extra = 2;
+        } else if (c >= 0xc0) {
+            c &= 0x1f; extra = 1;
+        }
+        /* a stray continuation byte (0x80-0xbf) passes through as itself */
+
+        while (extra-- > 0 && (*p & 0xc0) == 0x80)
+            c = (c << 6) | (*p++ & 0x3f);
+
+        if (c > 0xffff) {
+            c -= 0x10000;
+            if (dst) {
+                dst[n] = (char16_t) (0xd800 | (c >> 10));
+                dst[n + 1] = (char16_t) (0xdc00 | (c & 0x3ff));
+            }
+            n += 2;
+        } else {
+            if (dst)
+                dst[n] = (char16_t) c;
+            n++;
+        }
+    }
+    return n;
+}
+
+extern "C" char16_t *strdup8to16(const char *s, size_t *out_len)
+{
+    char16_t *ret;
+    size_t len;
+
+    if (s == NULL)
+        return NULL;
+
+    len = utf8_to_utf16(NULL, s);
+    if (len > SIZE_MAX / sizeof(char16_t))
+        return NULL;
+
+    /* no terminator: UTF-16 strings here are length-counted */
+    ret = (char16_t *) malloc(sizeof(char16_t) * (len ? len : 1));
+    if (ret == NULL)
+        return NULL;
+
+    utf8_to_utf16(ret, s);
+    if (out_len)
+        *out_len = len;
+    return ret;
 }
 
 /** void acquire_object() */
