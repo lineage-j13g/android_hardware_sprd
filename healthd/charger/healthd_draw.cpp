@@ -17,6 +17,7 @@
 #include <android-base/stringprintf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <android-base/file.h>
@@ -69,15 +70,26 @@ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unkn
 }
 
 void HealthdDraw::blank_screen(bool blank) {
+  gr_fb_blank(blank);
 #ifdef SPRD_CHARGER_BACKLIGHT_POWER
-  // FB_BLANK_POWERDOWN and FB_BLANK_UNBLANK. Preserve the panel brightness.
   android::base::unique_fd fd(open(SPRD_CHARGER_BACKLIGHT_POWER, O_WRONLY | O_CLOEXEC));
   if (fd >= 0 && android::base::WriteStringToFd(blank ? "4" : "0", fd)) {
     return;
   }
   LOGE("Could not set charger backlight power: %s\n", strerror(errno));
 #endif
-  gr_fb_blank(blank);
+  const char* val = blank ? "0\n" : "120\n";
+  const char* paths[] = {
+    "/sys/class/backlight/panel/brightness",
+    "/sys/devices/platform/panel/backlight/panel/brightness",
+  };
+  for (const char* p : paths) {
+    FILE* fp = fopen(p, "w");
+    if (fp) {
+      fputs(val, fp);
+      fclose(fp);
+    }
+  }
 }
 
 void HealthdDraw::clear_screen(void) {
