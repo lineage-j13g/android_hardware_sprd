@@ -129,12 +129,30 @@ static void release_camera()
 typedef struct sprd_memory_bridge {
     int used;
     int fd;
+    const void *owner;
+
+    camera_memory_t *memory;
+    camera_release_memory orig_release;
 
     void *framework_base;
     void *vendor_base;
 
     size_t size;
 } sprd_memory_bridge_t;
+
+/*
+ * Only large (frame) heaps need the framework -> vendor address bridge.
+ * Small heaps such as the 28-byte video metadata heap are addressed by the
+ * stock HAL through camera_memory_t::data itself, so translating them makes
+ * the HAL compute a bogus buffer index and crash in releaseRecordingFrame.
+ */
+#define SPRD_MIN_BRIDGED_BUF_SIZE 4096
+
+/*
+ * Global so that the release hook (which has no user pointer) can find its
+ * entry, and so entries outlive the wrapper device if the HAL frees late.
+ */
+static sprd_memory_bridge_t gMemoryBridges[SPRD_MAX_MEMORY_BRIDGES];
 
 typedef struct wrapper_camera_device {
     camera_device_t base;
@@ -149,9 +167,6 @@ typedef struct wrapper_camera_device {
     camera_data_timestamp_callback data_cb_timestamp;
     camera_request_memory get_memory;
     void *framework_user;
-
-    sprd_memory_bridge_t memory_bridges[
-            SPRD_MAX_MEMORY_BRIDGES];
 
     unsigned int memory_bridge_warn_count;
     unsigned int release_bridge_warn_count;
@@ -286,6 +301,39 @@ static void *sprd_get_legacy_base_for_fd(int fd)
     return gSprdGetBaseForFd(fd);
 }
 
+/*
+ * Installed as camera_memory_t::release for bridged heaps: forget the bridge
+ * before the framework unmaps the heap, so a later heap mapped at the same
+ * address is never translated with stale data.
+ */
+static void bridged_memory_release(camera_memory_t *memory)
+{
+    camera_release_memory orig = NULL;
+
+    pthread_mutex_lock(&gMemoryBridgeLock);
+
+    for (int i = 0; i < SPRD_MAX_MEMORY_BRIDGES; ++i) {
+        sprd_memory_bridge_t *entry = &gMemoryBridges[i];
+
+        if (entry->used && entry->memory == memory) {
+            orig = entry->orig_release;
+            memset(entry, 0, sizeof(*entry));
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&gMemoryBridgeLock);
+
+    if (orig == NULL) {
+        ALOGE("bridged release: no original release for %p, leaking",
+              memory);
+        return;
+    }
+
+    memory->release = orig;
+    orig(memory);
+}
+
 static void remember_memory_bridge(
         wrapper_camera_device_t *w,
         int fd,
@@ -297,9 +345,13 @@ static void remember_memory_bridge(
         fd < 0 ||
         memory == NULL ||
         memory->data == NULL ||
+        memory->release == NULL ||
         num_bufs == 0) {
         return;
     }
+
+    if (buf_size < SPRD_MIN_BRIDGED_BUF_SIZE)
+        return;
 
     if (buf_size > ((size_t)-1) / num_bufs)
         return;
@@ -318,39 +370,33 @@ static void remember_memory_bridge(
         return;
     }
 
+    if (vendor_base == memory->data)
+        return;
+
     pthread_mutex_lock(&gMemoryBridgeLock);
 
     int slot = -1;
-    int free_slot = -1;
 
     for (int i = 0; i < SPRD_MAX_MEMORY_BRIDGES; ++i) {
-        sprd_memory_bridge_t *entry =
-                &w->memory_bridges[i];
-
-        if (entry->used) {
-            if (entry->fd == fd ||
-                entry->framework_base == memory->data) {
-                slot = i;
-                break;
-            }
-        } else if (free_slot < 0) {
-            free_slot = i;
+        if (!gMemoryBridges[i].used) {
+            slot = i;
+            break;
         }
     }
 
-    if (slot < 0)
-        slot = free_slot;
-
     if (slot >= 0) {
-        sprd_memory_bridge_t *entry =
-                &w->memory_bridges[slot];
+        sprd_memory_bridge_t *entry = &gMemoryBridges[slot];
 
         entry->used = 1;
         entry->fd = fd;
+        entry->owner = w;
+        entry->memory = memory;
+        entry->orig_release = memory->release;
         entry->framework_base = memory->data;
         entry->vendor_base = vendor_base;
         entry->size = total_size;
 
+        memory->release = bridged_memory_release;
     } else {
         ALOGE("memory bridge id=%d: table full", w->id);
     }
@@ -374,10 +420,10 @@ static const void *translate_recording_opaque(
     pthread_mutex_lock(&gMemoryBridgeLock);
 
     for (int i = 0; i < SPRD_MAX_MEMORY_BRIDGES; ++i) {
-        sprd_memory_bridge_t *entry =
-                &w->memory_bridges[i];
+        sprd_memory_bridge_t *entry = &gMemoryBridges[i];
 
         if (!entry->used ||
+            entry->owner != w ||
             entry->framework_base == NULL ||
             entry->vendor_base == NULL ||
             entry->size == 0) {
