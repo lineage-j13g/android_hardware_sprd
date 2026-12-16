@@ -23,8 +23,6 @@
 #include <unistd.h>
 
 #ifdef SPRD_CAMERA_TORCH_PATH
-#include <mutex>
-#include <string>
 #endif
 
 #include <hardware/camera.h>
@@ -38,7 +36,14 @@ static camera_module_t *gVendorModule = NULL;
 #ifdef SPRD_CAMERA_TORCH_PATH
 // On j13g the rear camera is ID 0, and the front has no flash.
 static constexpr char kTorchCameraId[] = "0";
-static std::mutex gTorchLock;
+static pthread_mutex_t gTorchLock = PTHREAD_MUTEX_INITIALIZER;
+
+namespace {
+struct TorchLockGuard {
+    TorchLockGuard() { pthread_mutex_lock(&gTorchLock); }
+    ~TorchLockGuard() { pthread_mutex_unlock(&gTorchLock); }
+};
+}
 static const camera_module_callbacks_t *gModuleCallbacks = nullptr;
 static unsigned int gOpenCameras = 0;
 static bool gTorchOn = false;
@@ -79,7 +84,7 @@ static int camera_module_init()
 
 static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks)
 {
-    std::lock_guard<std::mutex> lock(gTorchLock);
+    TorchLockGuard lock;
     gModuleCallbacks = callbacks;
     return 0;
 }
@@ -91,7 +96,7 @@ static int camera_set_torch_mode(const char *id, bool enabled)
     if (strcmp(id, kTorchCameraId) != 0)
         return strcmp(id, "1") == 0 ? -ENOSYS : -EINVAL;
 
-    std::lock_guard<std::mutex> lock(gTorchLock);
+    TorchLockGuard lock;
     if (gOpenCameras != 0)
         return -EBUSY;
 
@@ -105,7 +110,7 @@ static int camera_set_torch_mode(const char *id, bool enabled)
 
 static int reserve_camera()
 {
-    std::lock_guard<std::mutex> lock(gTorchLock);
+    TorchLockGuard lock;
     if (gTorchOn) {
         int ret = write_torch(false);
         if (ret != 0)
@@ -118,7 +123,7 @@ static int reserve_camera()
 
 static void release_camera()
 {
-    std::lock_guard<std::mutex> lock(gTorchLock);
+    TorchLockGuard lock;
     if (--gOpenCameras == 0)
         report_torch_status(TORCH_MODE_STATUS_AVAILABLE_OFF);
 }
@@ -958,27 +963,46 @@ static char *camera_get_parameters(camera_device_t *device)
 
     // CameraProviderManager detects a HAL1 flash unit from the advertised
     // modes, even when the module exposes a dedicated set_torch_mode API.
-    std::string result(parameters);
+    static const char kFlashModes[] = "flash-mode-values=";
+    static const char kAddKey[] = "flash-mode-values=off,torch";
+    size_t len = strlen(parameters);
+    // Worst case: append ";" + kAddKey, or insert ",torch".
+    char *result = static_cast<char *>(malloc(len + sizeof(kAddKey) + 2));
+    if (result)
+        memcpy(result, parameters, len + 1);
+
     if (w->vendor->ops->put_parameters)
         w->vendor->ops->put_parameters(w->vendor, parameters);
     else
         free(parameters);
 
+    if (!result)
+        return nullptr;
+
     if (w->id == 0) {
-        static constexpr char kFlashModes[] = "flash-mode-values=";
-        const size_t key = result.find(kFlashModes);
-        if (key == std::string::npos) {
-            if (!result.empty() && result.back() != ';')
-                result += ';';
-            result += "flash-mode-values=off,torch";
+        char *key = strstr(result, kFlashModes);
+        if (key == nullptr) {
+            if (len > 0 && result[len - 1] != ';')
+                result[len++] = ';';
+            memcpy(result + len, kAddKey, sizeof(kAddKey));
         } else {
-            const size_t delimiter = result.find(';', key);
-            const size_t end = delimiter == std::string::npos ? result.size() : delimiter;
-            if (result.find("torch", key + sizeof(kFlashModes) - 1) >= end)
-                result.insert(end, ",torch");
+            char *values = key + sizeof(kFlashModes) - 1;
+            char *end = strchr(values, ';');
+            if (end == nullptr)
+                end = result + len;
+            bool has_torch = false;
+            for (char *t = strstr(values, "torch"); t != nullptr && t < end;
+                 t = strstr(t + 1, "torch")) {
+                has_torch = true;
+                break;
+            }
+            if (!has_torch) {
+                memmove(end + 6, end, strlen(end) + 1);
+                memcpy(end, ",torch", 6);
+            }
         }
     }
-    return strdup(result.c_str());
+    return result;
 #else
     return parameters;
 #endif
