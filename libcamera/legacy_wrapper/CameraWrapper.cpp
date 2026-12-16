@@ -131,6 +131,13 @@ static void release_camera()
 
 #define SPRD_MAX_MEMORY_BRIDGES 64
 
+/* Video frames that can be in flight to the encoder at once. */
+#define SPRD_YUV_SLOTS 8
+
+/* Size of one stock-HAL video metadata entry (kMetadataBufferTypeCameraSource
+ * plus SPRD fields): type, phys, virt, width, height, two private words. */
+#define SPRD_META_ENTRY_SIZE 28
+
 typedef struct sprd_memory_bridge {
     int used;
     int fd;
@@ -172,6 +179,17 @@ typedef struct wrapper_camera_device {
     camera_data_timestamp_callback data_cb_timestamp;
     camera_request_memory get_memory;
     void *framework_user;
+
+    /*
+     * Metadata -> YUV conversion for video recording (see
+     * convert_metadata_frame()).
+     */
+    pthread_mutex_t rec_lock;
+    camera_memory_t *vendor_meta_mem;
+    camera_memory_t *yuv_mem;
+    size_t yuv_buf_size;
+    const void *yuv_slot_meta[SPRD_YUV_SLOTS];
+    unsigned int yuv_drop_count;
 
     unsigned int memory_bridge_warn_count;
     unsigned int release_bridge_warn_count;
@@ -550,6 +568,155 @@ static void wrapper_data_cb(
     w->data_cb(msg_type, data, index, metadata, w->framework_user);
 }
 
+/*
+ * The stock HAL can only deliver video in its legacy metadata format when the
+ * preview runs on graphic buffers (any preview >= 640 px wide), and its
+ * releaseRecordingFrame() then expects a pointer into the metadata heap.
+ * Android 12 cannot consume that format, so keep the HAL in metadata mode,
+ * copy each frame it points at into a YUV heap of our own, hand Android the
+ * YUV copy, and give the HAL back the matching metadata entry when Android
+ * releases the copy.
+ *
+ * Returns true if the frame was handled (forwarded or dropped).
+ */
+static void release_vendor_meta(wrapper_camera_device_t *w, const void *meta)
+{
+    if (meta != NULL && w->vendor->ops->release_recording_frame != NULL)
+        w->vendor->ops->release_recording_frame(w->vendor, meta);
+}
+
+static bool convert_metadata_frame(
+        wrapper_camera_device_t *w,
+        nsecs_t timestamp,
+        int32_t msg_type,
+        const camera_memory_t *data,
+        unsigned int index)
+{
+    pthread_mutex_lock(&w->rec_lock);
+
+    if (data != w->vendor_meta_mem || data->data == NULL ||
+        (size_t)(index + 1) * SPRD_META_ENTRY_SIZE > data->size) {
+        pthread_mutex_unlock(&w->rec_lock);
+        return false;
+    }
+
+    const uint8_t *meta =
+        static_cast<const uint8_t *>(data->data) +
+        index * SPRD_META_ENTRY_SIZE;
+    const uint32_t *entry = reinterpret_cast<const uint32_t *>(meta);
+    const uint8_t *src = reinterpret_cast<const uint8_t *>(
+            static_cast<uintptr_t>(entry[2]));
+    uint32_t width = entry[3];
+    uint32_t height = entry[4];
+    size_t size = (size_t)width * height * 3 / 2;
+
+    if (src == NULL || width == 0 || height == 0 ||
+        width > 4096 || height > 4096) {
+        if (w->yuv_drop_count++ < 4)
+            ALOGE("video id=%d: bad metadata entry %u (virt=%p %ux%u)",
+                  w->id, index, src, width, height);
+        pthread_mutex_unlock(&w->rec_lock);
+        release_vendor_meta(w, meta);
+        return true;
+    }
+
+    int slot = -1;
+    if (w->yuv_mem != NULL && w->yuv_buf_size == size) {
+        for (int i = 0; i < SPRD_YUV_SLOTS; ++i) {
+            if (w->yuv_slot_meta[i] == NULL) {
+                slot = i;
+                break;
+            }
+        }
+    } else {
+        bool busy = false;
+        for (int i = 0; i < SPRD_YUV_SLOTS; ++i)
+            busy |= w->yuv_slot_meta[i] != NULL;
+
+        if (!busy) {
+            if (w->yuv_mem != NULL)
+                w->yuv_mem->release(w->yuv_mem);
+            w->yuv_mem = w->get_memory != NULL
+                    ? w->get_memory(-1, size, SPRD_YUV_SLOTS,
+                                    w->framework_user)
+                    : NULL;
+            w->yuv_buf_size = w->yuv_mem != NULL ? size : 0;
+            if (w->yuv_mem != NULL) {
+                slot = 0;
+                ALOGI("video id=%d: converting %ux%u metadata frames to "
+                      "YUV (%zu bytes x %d)", w->id, width, height, size,
+                      SPRD_YUV_SLOTS);
+            } else {
+                ALOGE("video id=%d: cannot allocate YUV heap", w->id);
+            }
+        }
+    }
+
+    if (slot < 0) {
+        if (w->yuv_drop_count++ < 16)
+            ALOGW("video id=%d: encoder busy, dropping frame", w->id);
+        pthread_mutex_unlock(&w->rec_lock);
+        release_vendor_meta(w, meta);
+        return true;
+    }
+
+    uint8_t *dst = static_cast<uint8_t *>(w->yuv_mem->data) + slot * size;
+    memcpy(dst, src, size);
+    w->yuv_slot_meta[slot] = meta;
+    camera_memory_t *yuv = w->yuv_mem;
+    pthread_mutex_unlock(&w->rec_lock);
+
+    if (w->data_cb_timestamp != NULL) {
+        w->data_cb_timestamp(timestamp, msg_type, yuv, slot,
+                             w->framework_user);
+    } else {
+        pthread_mutex_lock(&w->rec_lock);
+        w->yuv_slot_meta[slot] = NULL;
+        pthread_mutex_unlock(&w->rec_lock);
+        release_vendor_meta(w, meta);
+    }
+    return true;
+}
+
+/* Returns true if opaque was one of our YUV copies (and was handled). */
+static bool release_yuv_copy(wrapper_camera_device_t *w, const void *opaque)
+{
+    const void *meta = NULL;
+    bool ours = false;
+
+    pthread_mutex_lock(&w->rec_lock);
+    if (w->yuv_mem != NULL && w->yuv_buf_size != 0) {
+        uintptr_t base = reinterpret_cast<uintptr_t>(w->yuv_mem->data);
+        uintptr_t addr = reinterpret_cast<uintptr_t>(opaque);
+        if (addr >= base &&
+            addr < base + w->yuv_buf_size * SPRD_YUV_SLOTS) {
+            size_t slot = (addr - base) / w->yuv_buf_size;
+            meta = w->yuv_slot_meta[slot];
+            w->yuv_slot_meta[slot] = NULL;
+            ours = true;
+        }
+    }
+    pthread_mutex_unlock(&w->rec_lock);
+
+    if (ours)
+        release_vendor_meta(w, meta);
+    return ours;
+}
+
+static void free_yuv_heap(wrapper_camera_device_t *w)
+{
+    pthread_mutex_lock(&w->rec_lock);
+    bool busy = false;
+    for (int i = 0; i < SPRD_YUV_SLOTS; ++i)
+        busy |= w->yuv_slot_meta[i] != NULL;
+    if (!busy && w->yuv_mem != NULL) {
+        w->yuv_mem->release(w->yuv_mem);
+        w->yuv_mem = NULL;
+        w->yuv_buf_size = 0;
+    }
+    pthread_mutex_unlock(&w->rec_lock);
+}
+
 static void wrapper_data_cb_timestamp(
         nsecs_t timestamp,
         int32_t msg_type,
@@ -562,6 +729,10 @@ static void wrapper_data_cb_timestamp(
 
     if (w == NULL || wrapper_is_closed(w) ||
         w->data_cb_timestamp == NULL)
+        return;
+
+    if (data != NULL && convert_metadata_frame(w, timestamp, msg_type,
+                                               data, index))
         return;
 
     w->data_cb_timestamp(
@@ -599,6 +770,12 @@ static camera_memory_t *wrapper_get_memory(
             memory,
             buf_size,
             num_bufs);
+
+    if (memory != NULL && fd < 0 && buf_size == SPRD_META_ENTRY_SIZE) {
+        pthread_mutex_lock(&w->rec_lock);
+        w->vendor_meta_mem = memory;
+        pthread_mutex_unlock(&w->rec_lock);
+    }
 
     return memory;
 }
@@ -750,61 +927,26 @@ static int camera_store_meta_data_in_buffers(
     wrapper_camera_device_t *w = wrapper_from_device(device);
 
     /*
-     * The stock legacy SPRD HAL uses the old CameraSource metadata ABI.
-     * Android 9 cannot consume that ABI directly.
-     *
-     * There is another vendor quirk: startRecording() refuses to start
-     * unless the vendor metadata heap has first been allocated
-     * (mMetaBufCount >= kPreviewBufferCount), even when actual recording
-     * data is going to be delivered as raw YUV.
-     *
-     * Prime the vendor metadata heap once, then immediately disable its
-     * metadata mode. The vendor disable call returns INVALID_OPERATION,
-     * but it still sets mIsStoreMetaData=false and leaves mMetaBufCount
-     * populated.
-     *
-     * Finally report metadata mode as unsupported to Android so
-     * CameraSource falls back to DATA_CALLBACK_YUV.
+     * The stock HAL needs metadata mode (it allocates the metadata heap that
+     * startRecording() insists on, and it is the only mode whose
+     * releaseRecordingFrame() works with graphic-buffer preview). Android 12
+     * can't consume that format, so always keep the HAL in metadata mode,
+     * tell Android metadata is unsupported so CameraSource asks for YUV, and
+     * convert frames in convert_metadata_frame().
      */
-    if (enable) {
-        if (w->vendor->ops->store_meta_data_in_buffers == NULL) {
-            ALOGW("store_meta_data_in_buffers id=%d: "
-                  "vendor metadata op missing, forcing YUV fallback",
-                  w->id);
-            return -ENOSYS;
-        }
-
-        int prime_ret =
-            w->vendor->ops->store_meta_data_in_buffers(
-                    w->vendor, 1);
-
-        if (prime_ret != 0) {
-            ALOGE("store_meta_data_in_buffers id=%d: "
-                  "failed to prime vendor metadata heap: %d",
-                  w->id, prime_ret);
-
-            return -ENOSYS;
-        }
-
-        (void)w->vendor->ops->store_meta_data_in_buffers(
-                w->vendor, 0);
-
-        ALOGI("metadata mode unsupported for id=%d; using raw YUV",
-              w->id);
-        return -ENOSYS;
+    if (w->vendor->ops->store_meta_data_in_buffers == NULL) {
+        ALOGW("store_meta_data_in_buffers id=%d: vendor op missing", w->id);
+        return enable ? -ENOSYS : 0;
     }
 
-    /*
-     * Android calls us again with enable=0 after the metadata request
-     * fails. Ensure the vendor remains in raw-YUV mode, but deliberately
-     * ignore its INVALID_OPERATION result.
-     */
-    if (w->vendor->ops->store_meta_data_in_buffers != NULL) {
-        (void)w->vendor->ops->store_meta_data_in_buffers(
-                w->vendor, 0);
-    }
+    int ret = w->vendor->ops->store_meta_data_in_buffers(w->vendor, 1);
+    if (ret != 0)
+        ALOGE("store_meta_data_in_buffers id=%d: vendor metadata mode "
+              "failed: %d", w->id, ret);
+    else if (enable)
+        ALOGI("id=%d: HAL kept in metadata mode, Android gets YUV", w->id);
 
-    return 0;
+    return enable ? -ENOSYS : 0;
 }
 
 static int camera_start_recording(camera_device_t *device)
@@ -832,6 +974,8 @@ static void camera_stop_recording(camera_device_t *device)
 
     if (w->vendor->ops->stop_recording != NULL)
         w->vendor->ops->stop_recording(w->vendor);
+
+    free_yuv_heap(w);
 }
 
 static int camera_recording_enabled(camera_device_t *device)
@@ -857,6 +1001,9 @@ static void camera_release_recording_frame(
             wrapper_from_device(device);
 
     if (w->vendor->ops->release_recording_frame == NULL)
+        return;
+
+    if (release_yuv_copy(w, opaque))
         return;
 
     const void *vendor_opaque =
@@ -1205,6 +1352,7 @@ static int camera_device_open(
         return -ENOMEM;
     }
 
+    pthread_mutex_init(&w->rec_lock, NULL);
     w->id = atoi(name);
     w->vendor = vendor_device;
     w->released = 0;
